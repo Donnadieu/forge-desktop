@@ -18,12 +18,6 @@ enum GitHub {
         var id: String { fullName }
     }
 
-    struct GPGKey: Sendable, Hashable, Identifiable {
-        let id: String
-        let name: String
-        let email: String
-    }
-
     /// The GitHub accounts `gh` is signed in to on this Mac, the active one first, then the ones Forge signed in
     /// to itself (`added`).
     static func accounts(adding added: [String] = []) async -> [String] {
@@ -106,28 +100,6 @@ enum GitHub {
     static func canPush(_ repo: String) async -> Bool {
         let r = await gh(["api", "repos/\(repo)", "--jq", ".permissions.push"], timeout: 20)
         return r.ok && r.out.trimmingCharacters(in: .whitespacesAndNewlines) == "true"
-    }
-
-    /// The person's own GPG keys that can sign.
-    static func gpgKeys() async -> [GPGKey] {
-        let r = await Tools.run("gpg", ["--list-secret-keys", "--with-colons"], timeout: 20)
-        var keys: [GPGKey] = []
-        var current: String?
-        for line in r.out.split(separator: "\n") {
-            let f = line.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
-            if f.first == "sec", f.count > 11, f[11].contains("s") || f[11].contains("S") {
-                current = f[4]
-            } else if f.first == "sec" {
-                current = nil
-            } else if f.first == "uid", let id = current, f.count > 9 {
-                let uid = f[9]
-                let email = uid.split(separator: "<").last.map { String($0.dropLast()) } ?? ""
-                let name = uid.split(separator: "<").first.map { $0.trimmingCharacters(in: .whitespaces) } ?? uid
-                keys.append(GPGKey(id: id, name: name, email: email))
-                current = nil
-            }
-        }
-        return keys
     }
 
     /// Proves the chosen identity really signs: one signed commit in a scratch repo, checked by git.

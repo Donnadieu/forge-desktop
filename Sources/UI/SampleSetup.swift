@@ -19,6 +19,14 @@ enum SampleSetup {
         + "\u{1B}[32m~/forge/folders/acme-app/fix-login\u{1B}[0m % git status --short\r\n \u{1B}[31mM\u{1B}[0m app/models/user.rb\r\n"
         + " \u{1B}[31mM\u{1B}[0m test/models/user_test.rb\r\n\u{1B}[32m~/forge/folders/acme-app/fix-login\u{1B}[0m % "
 
+    /// One key that signs and one that expired, for setup 3's own-GPG choice (`gpg-expired`).
+    static let expiredGPGKeys = [
+        GitHub.GPGKey(id: "SAMPLEKEY", name: "Sam Rivera", email: "sam@example.com", fingerprint: "SAMPLEFINGERPRINT"),
+        GitHub.GPGKey(
+            id: "OLDSAMPLEKEY", name: "Sam Rivera", email: "sam.rivera@example.org", fingerprint: "ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12",
+            problem: .expired(Date(timeIntervalSince1970: 1_795_900_000), subkey: nil)),
+    ]
+
     static func scene(_ m: AppModel, _ scene: String?) {
         guard let scene else { return }
         if scene == "workspace-setup", let i = m.store.workspaces?.firstIndex(where: { $0.id == m.workspace?.id }) {

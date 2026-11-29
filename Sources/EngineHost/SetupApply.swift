@@ -83,6 +83,7 @@ enum SetupApply {
             }
         case .ownGPG:
             guard let k = await GitHub.gpgKeys().first(where: { $0.id == a.gpgKey }) else { throw Stop(description: "no GPG key \(a.gpgKey ?? "")") }
+            if let line = k.problemLine { throw Stop(description: line) }
             name = k.name
             email = k.email
             signingKey = k.id
@@ -90,6 +91,7 @@ enum SetupApply {
             break
         }
         if a.signing != .forgeKey, let why = await GitHub.signCheck(name: name, email: email, signing: a.signing, key: signingKey) {
+            if a.signing == .ownGPG, let signingKey { throw Stop(description: await GitHub.gpgFailureLine(why: why, key: signingKey)) }
             throw Stop(description: "a test commit didn't sign: \(why)")
         }
         c.githubLogin = user.login

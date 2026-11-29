@@ -201,6 +201,12 @@ description: Use before any change in Forge Desktop. The loop that keeps the rep
   the second time it shows up instead of retrying: reproduce with 4 parallel runs x 5, show the old code
   fails and the new code passes.
 - README release links must be absolute URLs: `docs-map` flags `../../releases`.
+- gpg keeps listing a key that expired or was revoked, with its lower-case `s` (made to sign) still in field 12 of
+  `--with-colons`; only an upper-case `S` on the `sec` line means it (or a subkey) can sign today. Reading `s` offered an
+  expired key in setup, and the test commit then said only "Unusable secret key". Read field 2 (e expired, r revoked)
+  and field 7 (the expiry) too (`GitHub.parseGPGKeys`). Test with real gpg in a scratch `GNUPGHOME` under `/tmp` (the
+  agent's socket path), a key made with `seconds=2`, and `gpgconf --kill gpg-agent` at the end (`Checks.gpgKeyChecks`).
+  Recorded gpg lines go in with their key ids in lower case, or the identity lint takes them for real ones.
 - A selftest that makes scratch git repos sets `git config commit.gpgsign false` in each one: the person's global
   git config may sign every commit with a key that isn't there, and the check then fails for the wrong reason.
 - Deleting a workspace (`AppModel.deleteWorkspace`) closes its projects' links before the switch, and clears

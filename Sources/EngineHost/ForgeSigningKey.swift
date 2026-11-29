@@ -163,6 +163,8 @@ struct SigningProblem: Equatable, Sendable {
         /// Forget this key and make another.
         case newKey
         case tryAgain
+        /// The person's own GPG key can't sign: switch to a key Forge makes.
+        case useForgeKey
     }
     let text: String
     let fix: Fix
@@ -172,6 +174,7 @@ struct SigningProblem: Equatable, Sendable {
         case .permission: return "Reconnect GitHub with signing-key permission"
         case .newKey: return "Make a new key"
         case .tryAgain: return "Try again"
+        case .useForgeKey: return "Make a key with Forge"
         }
     }
 

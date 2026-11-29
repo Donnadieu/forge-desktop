@@ -73,6 +73,7 @@ extension Checks {
             GitHubScreen.changeNote.contains("\"\(ForgeSigningKey.title)\""))
         let fixes: [SigningProblem.Fix: String] = [
             .permission: "Reconnect GitHub with signing-key permission", .newKey: "Make a new key", .tryAgain: "Try again",
+            .useForgeKey: "Make a key with Forge",
         ]
         check("each problem offers its own fix", fixes.allSatisfy { SigningProblem(text: "x", fix: $0.key).fixTitle == $0.value })
         check("and a way on without signing", SigningProblem.unsignedTitle == "Continue with unsigned commits for now")

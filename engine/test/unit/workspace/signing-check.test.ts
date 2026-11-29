@@ -7,7 +7,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { verifyWorkspaceSigning } from "../../../src/workspace/git-identity.js";
+import { signingDay, verifyWorkspaceSigning } from "../../../src/workspace/git-identity.js";
 
 const who = { FORGE_GIT_AUTHOR_NAME: "Test Agent", FORGE_GIT_AUTHOR_EMAIL: "agent@example.test" };
 
@@ -105,5 +105,70 @@ describe.skipIf(!hasSsh)("an SSH key held only by an agent signs", () => {
       FORGE_GIT_SIGNING_KEY: join(dir, "k.pub"),
     };
     expect(() => verifyWorkspaceSigning(env)).toThrow(/didn't sign/);
+  });
+});
+
+const hasGpg = spawnSync("gpg", ["--version"]).error === undefined;
+
+describe.skipIf(!hasGpg)("a GPG key that expired", () => {
+  // gpg's agent listens inside GNUPGHOME, and a socket path is limited to 104 bytes: /tmp, not the long tmpdir().
+  let home: string;
+  const gpg = (args: string[]) =>
+    execFileSync("gpg", ["--batch", "--pinentry-mode", "loopback", "--passphrase", "", ...args], {
+      env: { ...process.env, GNUPGHOME: home },
+      stdio: "pipe",
+    }).toString();
+  const keyOf = (email: string) => {
+    const f = gpg(["--list-secret-keys", "--with-colons", email])
+      .split("\n")
+      .map((l) => l.split(":"));
+    return {
+      id: f.find((x) => x[0] === "sec")?.[4] ?? "",
+      fpr: f.find((x) => x[0] === "fpr")?.[9] ?? "",
+    };
+  };
+
+  beforeAll(() => {
+    home = mkdtempSync("/tmp/forge-gpg-");
+    gpg(["--quick-gen-key", "Valid Tester <valid@example.test>", "ed25519", "sign", "1y"]);
+    gpg([
+      "--quick-gen-key",
+      "Expired Tester <expired@example.test>",
+      "ed25519",
+      "sign",
+      "seconds=2",
+    ]);
+    execFileSync("sleep", ["3"]);
+  }, 30_000);
+
+  afterAll(() => {
+    spawnSync("gpgconf", ["--kill", "gpg-agent"], { env: { ...process.env, GNUPGHOME: home } });
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  it("stops the card with the day it expired and gpg's renew command, not gpg's words", () => {
+    const { id, fpr } = keyOf("expired@example.test");
+    const env = { ...process.env, ...who, FORGE_GIT_SIGNING_KEY: id, GNUPGHOME: home };
+    let message = "";
+    try {
+      verifyWorkspaceSigning(env);
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    const day = signingDay(new Date());
+    expect(message).toContain(`Your GPG key expired on ${day}.`);
+    expect(message).toContain(`gpg --quick-set-expire ${fpr} 1y`);
+    expect(message).toContain("let Forge make a key");
+    expect(message).not.toContain("Unusable secret key");
+  });
+
+  it("still signs with a key that hasn't expired", () => {
+    const env = {
+      ...process.env,
+      ...who,
+      FORGE_GIT_SIGNING_KEY: keyOf("valid@example.test").id,
+      GNUPGHOME: home,
+    };
+    expect(() => verifyWorkspaceSigning(env)).not.toThrow();
   });
 });

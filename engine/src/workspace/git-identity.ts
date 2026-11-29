@@ -121,6 +121,9 @@ export function verifyWorkspaceSigning(env: NodeJS.ProcessEnv = process.env): vo
     verified.set(cacheKey, Date.now());
   } catch (err) {
     const why = failureWords(err);
+    const plain =
+      identity.format === "ssh" ? undefined : expiredKeyLine(identity.signingKey, why, env);
+    if (plain) throw new Error(`Forge didn't start this card. ${plain}`);
     throw new Error(
       `Forge didn't start this card: the signing key didn't sign a test commit (${why}). Check it in setup.`,
     );
@@ -134,4 +137,61 @@ function failureWords(err: unknown): string {
   const stderr = (err as { stderr?: Buffer | string } | null)?.stderr?.toString().trim();
   if (stderr) return stderr.split("\n").filter(Boolean).slice(-2).join(" ");
   return err instanceof Error ? (err.message.split("\n")[0] ?? err.message) : String(err);
+}
+
+/** gpg's words for a key that can't sign: expired, revoked, or "Unusable secret key". */
+export function isUnusableKeyFailure(why: string): boolean {
+  return /unusable secret key|keyexpired|expired|keyrevoked|revoked/i.test(why);
+}
+
+/** One way to write a day, the same as the app's setup screen ("November 29, 2026"). */
+export function signingDay(d: Date): string {
+  return d.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
+}
+
+/**
+ * The plain line for a GPG key that expired or was revoked, read from gpg itself
+ * (`--with-colons`: field 2 is the validity, 7 the expiry), or `undefined` when
+ * the failure is something else. Same words as the app's setup screen.
+ */
+export function expiredKeyLine(
+  key: string,
+  why: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  let colons = "";
+  try {
+    colons = execFileSync("gpg", ["--list-secret-keys", "--with-colons", key], {
+      stdio: "pipe",
+      env,
+      timeout: 20_000,
+    }).toString();
+  } catch {
+    // An unknown key or no gpg: only gpg's own words can tell.
+  }
+  const lines = colons.split("\n").map((l) => l.split(":"));
+  const sec = lines.find((f) => f[0] === "sec");
+  const fpr = lines.find((f) => f[0] === "fpr")?.[9] || key;
+  const forward =
+    "put the new public key on GitHub, and try again, or let Forge make a key in setup.";
+  if (sec?.[1] === "r") {
+    return "Your GPG key was revoked, so it can't sign. Pick another key, or let Forge make one in setup.";
+  }
+  // Only the signing subkey expired: the renew command names it (its fingerprint is the next fpr line).
+  let sub: { expiry: number; fpr: string } | undefined;
+  lines.forEach((f, i) => {
+    if (f[0] !== "ssb" || f[1] !== "e" || !(f[11] ?? "").includes("s")) return;
+    const expiry = Number(f[6]);
+    if (!sub || expiry > sub.expiry)
+      sub = { expiry, fpr: lines[i + 1]?.[0] === "fpr" ? (lines[i + 1]?.[9] ?? "") : "" };
+  });
+  const primaryExpired = sec?.[1] === "e";
+  const canSign = (sec?.[11] ?? "").includes("S");
+  const expiry = primaryExpired ? Number(sec?.[6]) : canSign ? undefined : sub?.expiry;
+  const renew = `gpg --quick-set-expire ${fpr} 1y${!primaryExpired && sub?.fpr ? ` ${sub.fpr}` : ""}`;
+  if (expiry)
+    return `Your GPG key expired on ${signingDay(new Date(expiry * 1000))}. Renew it (${renew}), ${forward}`;
+  if (isUnusableKeyFailure(why))
+    return `Your GPG key can't sign (gpg says: ${why}). If it expired, renew it (${renew}), ${forward}`;
+  return undefined;
 }

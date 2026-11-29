@@ -20,6 +20,8 @@ struct GitHubScreen: View {
     /// What the Forge-key step is doing now, shown instead of a bare "Working…".
     @State private var stage: String?
     @State private var signingProblem: SigningProblem?
+    /// The GPG key the problem is about: once gpg says it signs again (renewed), the problem goes by itself.
+    @State private var problemKey: String?
     @State private var running: Task<Void, Never>?
     @StateObject private var adding = GitHubAccountSignIn()
     static let changeNote =
@@ -63,16 +65,23 @@ struct GitHubScreen: View {
             } else if loaded {
                 SignInBox(code: code, busy: busy, action: signIn, open: { model.openLink(GitHubSignIn.devicePage) })
             }
-            if let p = signingProblem { SigningProblemBox(problem: p, fix: { fix(p.fix) }, unsigned: continueUnsigned) }
+            if let p = signingProblem ?? ownKeyProblem { SigningProblemBox(problem: p, fix: { fix(p.fix) }, unsigned: continueUnsigned) }
             DeviceCodeLine(code: user == nil ? nil : code, cancel: running == nil ? nil : { running?.cancel() }) {
                 model.openLink(GitHubSignIn.devicePage)
             }
             ProblemLine(text: problem)
         }
         .task { await load() }
-        .onChange(of: signing) { _, _ in
-            signingProblem = nil
+        .task(id: watchesKeys) { await watchKeys() }
+        .onChange(of: signing) { _, now in
             problem = nil
+            // A problem with the person's own GPG key stays while that choice is on screen (load() picks it).
+            if now == .ownGPG && problemKey != nil { return }
+            (signingProblem, problemKey) = (nil, nil)
+        }
+        .onChange(of: gpgKey) { _, k in
+            guard !k.isEmpty, problemKey != nil, k != problemKey else { return }
+            (signingProblem, problemKey) = (nil, nil)
         }
         .onChange(of: account) { _, a in
             guard !model.preview, !a.isEmpty, a != GitHub.account else { return }
@@ -98,6 +107,29 @@ struct GitHubScreen: View {
         }
     }
 
+    private var usableKeys: [GitHub.GPGKey] { keys.filter(\.canSign) }
+
+    /// Every GPG key on the Mac expired or was revoked: say so, with the way forward, before anything is clicked.
+    private var ownKeyProblem: SigningProblem? {
+        guard signing == .ownGPG, usableKeys.isEmpty, let line = keys.first?.problemLine else { return nil }
+        return SigningProblem(text: line, fix: .useForgeKey)
+    }
+
+    /// While a key on the list can't sign, gpg is asked again every few seconds, so a renewed key comes back by itself.
+    private var watchesKeys: Bool { !model.preview && signing == .ownGPG && keys.contains { !$0.canSign } }
+
+    private func watchKeys() async {
+        while watchesKeys && !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(3))
+            let fresh = await GitHub.gpgKeys()
+            guard !Task.isCancelled, fresh != keys else { continue }
+            keys = fresh
+            if let k = problemKey, fresh.first(where: { $0.id == k })?.canSign == true {
+                (signingProblem, problemKey, gpgKey) = (nil, nil, k)
+            }
+        }
+    }
+
     @ViewBuilder private var choices: some View {
         OptionList(
             options: [
@@ -113,16 +145,7 @@ struct GitHubScreen: View {
                         "Forge makes a key, keeps it in your Keychain, and adds it to your GitHub account as a signing key. It asks before it adds it."
                     )
                 case .ownGPG:
-                    if keys.isEmpty {
-                        Text("No GPG key on this Mac can sign. Pick another option.")
-                    } else {
-                        Picker("Key", selection: $gpgKey) {
-                            if gpgKey.isEmpty { Text("Choose…").tag("") }
-                            ForEach(keys) { Text("\($0.name) <\($0.email)>").tag($0.id) }
-                        }
-                        .fixedSize()
-                        Text("Your key must already be on your GitHub account for commits to show as Verified.")
-                    }
+                    GPGKeyChoice(keys: keys, selection: $gpgKey)
                 case .unsigned:
                     Toggle("I understand GitHub will show these commits as Unverified.", isOn: $understood)
                 }
@@ -166,6 +189,12 @@ struct GitHubScreen: View {
                     text:
                         "GitHub still doesn't let Forge add signing keys to @samrivera. Approve the permission while signed in to GitHub as @samrivera.",
                     fix: .permission)
+            case "gpg-expired":
+                keys = SampleSetup.expiredGPGKeys
+                signing = .ownGPG
+                if let k = keys.first(where: { !$0.canSign }), let line = k.problemLine {
+                    (signingProblem, problemKey) = (SigningProblem(text: line, fix: .useForgeKey), k.id)
+                }
             case "signing-code":
                 (busy, stage, code) = (true, "Waiting for you to approve on GitHub…", "WDJB-MJHT")
             default: break
@@ -180,7 +209,14 @@ struct GitHubScreen: View {
         user = await GitHub.user()
         keys = await GitHub.gpgKeys()
         if let s = model.choices.signing { signing = s }
-        if signing == .ownGPG, let k = model.choices.signingKey { gpgKey = k }
+        if signing == .ownGPG, let k = model.choices.signingKey {
+            // The key setup saved may have expired since: say so instead of offering it.
+            if let saved = keys.first(where: { $0.id == k }), let line = saved.problemLine {
+                (signingProblem, problemKey) = (SigningProblem(text: line, fix: .useForgeKey), k)
+            } else {
+                gpgKey = k
+            }
+        }
         loaded = true
         busy = false
     }
@@ -255,6 +291,9 @@ struct GitHubScreen: View {
             approved = false
             runForgeKey(register: false)
         case .tryAgain: runForgeKey(register: approved)
+        case .useForgeKey:
+            signing = .forgeKey
+            runForgeKey(register: approved)
         }
     }
 
@@ -269,7 +308,19 @@ struct GitHubScreen: View {
         busy = true
         defer { busy = false }
         if !model.preview, let why = await GitHub.signCheck(name: name, email: email, signing: signing, key: key) {
-            problem = "A test commit with your key didn't sign: \(why)"
+            guard signing == .ownGPG, let key else {
+                problem = "A test commit with your key didn't sign: \(why)"
+                return
+            }
+            // An own key that can't sign (expired, revoked): the plain reason, Forge's key, or unsigned for now.
+            keys = await GitHub.gpgKeys()
+            let line = await GitHub.gpgFailureLine(why: why, key: key)
+            guard keys.first(where: { $0.id == key })?.canSign == false || GitHub.isUnusableKeyFailure(why) else {
+                problem = line
+                return
+            }
+            (signingProblem, problemKey) = (SigningProblem(text: line, fix: .useForgeKey), key)
+            if keys.first(where: { $0.id == key })?.canSign == false { gpgKey = "" }
             return
         }
         save(name: name, email: email, key: key)
@@ -282,24 +333,6 @@ struct GitHubScreen: View {
         model.choices.signing = signing
         model.choices.signingKey = key
         model.next()
-    }
-}
-
-/// Why the Forge key isn't ready, its one fix, and the way on without signing.
-struct SigningProblemBox: View {
-    let problem: SigningProblem
-    let fix: () -> Void
-    let unsigned: () -> Void
-
-    var body: some View {
-        Notice(title: problem.text) {
-            HStack(spacing: 16) {
-                Button(problem.fixTitle, action: fix).buttonStyle(ForgeButton(kind: .fix))
-                Button(SigningProblem.unsignedTitle, action: unsigned).buttonStyle(ForgeButton(kind: .plain))
-            }
-        }
-        .frame(maxWidth: 640, alignment: .leading)
-        .padding(.top, 14)
     }
 }
 

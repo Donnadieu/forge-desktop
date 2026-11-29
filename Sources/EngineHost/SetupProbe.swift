@@ -99,8 +99,10 @@ enum SetupProbe {
         if let repo {
             print("\(await GitHub.canPush(repo) ? "✓" : "✗") push rights on \(repo)")
         }
-        let keys = await GitHub.gpgKeys()
-        print("✓ \(keys.count) GPG keys can sign: \(keys.map { "\($0.name) <\($0.email)>" }.joined(separator: ", "))")
+        let all = await GitHub.gpgKeys()
+        let keys = all.filter(\.canSign)
+        print("✓ \(keys.count) GPG keys can sign: \(keys.map(\.label).joined(separator: ", "))")
+        for k in all where !k.canSign { print("· \(k.label) can't sign: \(k.note ?? "")") }
         if let id = ProcessInfo.processInfo.environment["FORGE_PROBE_GPG_KEY"], let k = keys.first(where: { $0.id == id }) {
             let ok = await GitHub.signs(name: k.name, email: k.email, signing: .ownGPG, key: k.id)
             print("\(ok ? "✓" : "✗") a test commit signed with that GPG key")

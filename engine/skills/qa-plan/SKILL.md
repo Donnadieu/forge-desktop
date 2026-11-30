@@ -36,8 +36,12 @@ the browser?". Before writing the plan, decompose the change into three things:
 - **Falsifiable expectations.** Every scenario states an exact checkable result
   on the identified surface (URL becomes X, element Y present, the command
   prints Z) — not "it works".
-- **Self-heal, don't hand off.** When a scenario fails, that is a real defect —
-  fix the code, re-validate, re-run. Do not just report it.
+- **Self-heal, don't hand off.** When a scenario fails, find out why first. If
+  the app is wrong, that is a real defect — fix the code, re-validate, re-run.
+  Do not just report it. If the setup is wrong (a service down, a bad fixture,
+  a browser timeout, a wrong expectation in the plan), fix the setup or the
+  scenario instead; never change app behavior to make a scenario pass. If QA
+  can't run at all, use the blocker path below.
 - **Bounded loops.** At most 3 fix→re-run cycles. If it still fails, move the
   card to `Human Review` with a blocker brief in the workpad.
 - **Never use real credentials you weren't given.** If a scenario needs a
@@ -79,10 +83,15 @@ Drive every scenario against the running app.
 
 ### 6. Self-heal on failure
 If any scenario fails:
-1. Fix the underlying code.
-2. Re-run the repo's validation (its tests, lint, build), confirm green.
-3. Commit + push with the `commit` skill (signed).
-4. Re-run the affected scenarios.
+1. Diagnose it: an app defect, or a setup/scenario error? For a setup or
+   scenario error, repair that (restart the service, fix the fixture or the
+   expectation), note it in the workpad, and re-run; don't touch app code.
+2. For an app defect, fix the underlying code.
+3. Re-run the repo's validation (its tests, lint, build), confirm green.
+4. Commit + push with the `commit` skill (signed).
+5. Rebuild and restart the app the way the repo says (skip only if it
+   hot-reloads), so QA runs against the fixed code, not the old build.
+6. Re-run the affected scenarios.
 Repeat until all pass, up to 3 cycles. Record each failure + fix in the workpad.
 
 ### 7. Capture media

@@ -37,7 +37,9 @@ updated in place.
   effect lands) and the existing patterns to follow.
 - Check `origin/<base-branch>` and open PRs for overlapping/already-done work; if
   the work already exists, record the evidence and recommend `Done`/`Duplicate`
-  instead of a plan.
+  instead of a plan, then stop: skip steps 3 to 5, move the ticket back to
+  `Backlog` **without** the `ready-for-execution` label, so a person closes it
+  instead of scheduling it.
 
 ### 3. Produce the spike
 Write these sections into the `## Triage notes` comment so an executor can start

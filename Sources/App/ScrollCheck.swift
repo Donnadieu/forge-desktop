@@ -37,6 +37,9 @@ extension Checks {
             let doc = scroll.documentView?.frame.height ?? 0
             return top() + scroll.contentView.bounds.height >= doc - 4
         }
+        // Rows are measured as they come on screen, so reaching the bottom can take a few layout passes on a busy runner
+        // (red once in CI with three shares side by side, Dec 2 2026): look again up to 3 more settles, no longer.
+        for _ in 0..<3 where !atBottom() { settle() }
         check("a chat opens at its latest turn", atBottom())
 
         scroll.contentView.scroll(to: NSPoint(x: 0, y: 200))

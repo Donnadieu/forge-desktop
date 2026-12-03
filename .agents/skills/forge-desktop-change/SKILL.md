@@ -173,6 +173,20 @@ description: Use before any change in Forge Desktop. The loop that keeps the rep
   storage's delegate (`MessageBox.Coordinator`).
 
 ### Shell, tests and the gate
+- The gate builds unoptimized and incremental (`FORGE_FAST_BUILD=1` + `FORGE_BUILD_CACHE`, default `build/objs.noindex`;
+  CI keeps it in its cache): seconds instead of 1.5 to 2.5 minutes. CI runs the app checks as 3 parts
+  (`tools/preflight.sh --job N/3`, the selftest in 9 shares); the required check `app` is the job that sums them.
+- Typing in a selftest: `key(..., pause: 0.05)` per letter, one `settle()` before Enter. A full settle after every letter
+  made `question` the slowest group (37 s, 26 of them waiting). After changing a group's time, fix its `seconds` in
+  `SelftestGroups.swift` so the shares stay even.
+- The window check runs from a copy with its own bundle id (`build/check.noindex`, `ai.forjado.forge.window-check`):
+  launched as `ai.forjado.forge` right after other copies of it quit (selftest shares, sessions checks), macOS opened no
+  window at all (`fail []`, 3 of 3; own id 3 of 3 ok). A check that launches the app reads and writes the person's own
+  Forge settings under the real bundle id (window frames land there): give it its own id.
+- Moving a group to another share can show an order dependency: `a chat opens at its latest turn` passed after the
+  `session` group warmed SwiftUI up and failed as the first chat drawn in a fresh process on CI (the rows were measured
+  after the three follow scrolls). TranscriptView now scrolls to the end twice more (0.6 s, 1.5 s) unless the person
+  scrolled away. Run a group alone and in its new share (`--part k/9`, with `CI=true`) after a split.
 - The selftest runs as 3 shares in separate processes side by side (`tools/preflight.sh`, `Forge --selftest --part k/3`):
   a check group may not depend on another group having run first, and may not share a fixed path, a pasteboard name,
   a defaults suite or a port with another group (add a UUID, as `PasteChecks` and `PaneChecks` do). A new group gets a

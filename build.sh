@@ -3,6 +3,7 @@
 #   ./build.sh            optimized build
 #   FORGE_FAST_BUILD=1    unoptimized, much faster to compile (pull request checks)
 #   FORGE_MODULE_CACHE=   a folder CI keeps Apple's prebuilt framework modules in between runs
+#   FORGE_BUILD_CACHE=    with FORGE_FAST_BUILD=1: incremental, compiled files kept there (see below)
 #   ./build.sh --package  also notarizes and makes build/Forge.zip (the updater's download) and build/Forge.dmg
 #   ./build.sh --install  also installs it as /Applications/Forge.app
 # Release signing (see .env.example): Developer ID + hardened runtime when an identity is on this Mac,
@@ -16,10 +17,34 @@ OPT=(-O)
 [ "${FORGE_FAST_BUILD:-0}" = 1 ] && OPT=(-Onone -wmo -num-threads "$(sysctl -n hw.ncpu)")
 [ -n "${FORGE_MODULE_CACHE:-}" ] && OPT+=(-module-cache-path "$FORGE_MODULE_CACHE")
 SOURCES=()
-while IFS= read -r f; do SOURCES+=("$f"); done < <(find Sources -name '*.swift' | sort)
+while IFS= read -r f; do SOURCES+=("$PWD/$f"); done < <(find Sources -name '*.swift' | sort)
+OUT="$APP/Contents/MacOS/Forge"
+# FORGE_BUILD_CACHE=<dir> (with FORGE_FAST_BUILD=1: the gate's build, on the Mac and in CI): unoptimized and
+# incremental, one object per source file kept in <dir>, so a change recompiles only the files it touched and what
+# depends on them (seconds, not 1.5 to 2.5 minutes). File contents are hashed: a fresh checkout's new file times
+# don't count as changes. Releases never set it.
+if [ "${FORGE_FAST_BUILD:-0}" = 1 ] && [ -n "${FORGE_BUILD_CACHE:-}" ]; then
+  mkdir -p "$FORGE_BUILD_CACHE/o"
+  /usr/bin/python3 - "$FORGE_BUILD_CACHE" "${SOURCES[@]}" <<'PY'
+import json, sys
+d, files = sys.argv[1], sys.argv[2:]
+m = {"": {"swift-dependencies": f"{d}/o/master.swiftdeps"}}
+for f in files:
+    # Sources/ has subfolders: the path, not the bare name, keeps two files of the same name apart.
+    b = f.split("/Sources/", 1)[-1][:-6].replace("/", "_")
+    m[f] = {k: f"{d}/o/{b}.{e}" for k, e in (("object", "o"), ("swift-dependencies", "swiftdeps"), ("dependencies", "d"))}
+json.dump(m, open(f"{d}/output-file-map.json", "w"))
+PY
+  OPT=(-Onone -incremental -enable-incremental-file-hashing -j "$(sysctl -n hw.ncpu)" -output-file-map "$FORGE_BUILD_CACHE/output-file-map.json")
+  [ -n "${FORGE_MODULE_CACHE:-}" ] && OPT+=(-module-cache-path "$FORGE_MODULE_CACHE")
+  OUT="$FORGE_BUILD_CACHE/Forge"
+fi
+T0=$(date +%s)
 swiftc "${OPT[@]}" -parse-as-library -target arm64-apple-macosx14.0 -swift-version 5 \
   -framework SwiftUI -framework AppKit -framework Security \
-  "${SOURCES[@]}" -o "$APP/Contents/MacOS/Forge"
+  "${SOURCES[@]}" -o "$OUT"
+echo "compiled in $(($(date +%s) - T0)) s"
+[ "$OUT" = "$APP/Contents/MacOS/Forge" ] || cp "$OUT" "$APP/Contents/MacOS/Forge"
 VERSION=$(tr -d ' \n' < VERSION)
 # Where the in-app updater looks for releases: this clone's GitHub repo unless FORGE_UPDATE_REPO says.
 UPDATE_REPO="${FORGE_UPDATE_REPO:-$(git remote get-url origin 2>/dev/null | sed -E 's#^(https://github.com/|git@github.com:)##; s#\.git$##')}"

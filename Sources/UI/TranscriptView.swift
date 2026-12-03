@@ -51,7 +51,15 @@ struct TranscriptView: View {
                 if atEnd { follow(proxy) }
             }
             .onChange(of: sessions.sent[chat.id]) { _, _ in follow(proxy) }
-            .onAppear { follow(proxy) }
+            .onAppear {
+                follow(proxy)
+                // A cold, slow Mac measures the rows of a long chat after those three scrolls, and the chat opened short
+                // of its latest turn (CI, first chat drawn in a fresh app, Dec 2 2026). Twice more, unless the person
+                // has scrolled away from the end since.
+                for later in [0.6, 1.5] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + later) { if atEnd { proxy.scrollTo("end", anchor: .bottom) } }
+                }
+            }
             .overlay(alignment: .bottom) {
                 if !atEnd, !transcript.turns.isEmpty {
                     Button("Jump to latest") {

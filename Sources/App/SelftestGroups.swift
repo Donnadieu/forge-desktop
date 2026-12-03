@@ -53,7 +53,7 @@ extension Checks {
         Group(name: "paste", seconds: 16.8, run: pasteChecks),
         Group(name: "copy", seconds: 20.2, run: copyChecks),
         Group(name: "composer-key", seconds: 7.3, run: composerKeyChecks),
-        Group(name: "question", seconds: 40.8, run: questionChecks),
+        Group(name: "question", seconds: 17.0, run: questionChecks),
         Group(name: "open-in", seconds: 2.7, run: openInChecks),
         Group(name: "type", seconds: 21, run: typeChecks),
     ]

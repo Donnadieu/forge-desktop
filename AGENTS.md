@@ -19,6 +19,10 @@ Swift 6 toolchain (language mode 5) / SwiftUI + AppKit / macOS 14+, Apple Silico
     make engine     # engine: Biome + layer-boundary tests
     make check      # identity + format-check + lint + engine + preflight: must pass before a commit lands
 
+A gate takes about 3 minutes, never longer (Omar, Dec 2 2026): `make check` prints its time and fails past 3 minutes,
+and each CI `app` part fails past 3 minutes. A slow check is a bug: make it fast (time it with `FORGE_SELFTEST_TIMES=1`),
+never drop it to save time.
+
 ## Map
 - [docs/INDEX.md](docs/INDEX.md): every doc
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): app layers, engine layers, what may call what

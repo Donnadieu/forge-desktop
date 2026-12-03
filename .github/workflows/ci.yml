@@ -1,6 +1,9 @@
 name: ci
-# Goal: every check on a pull request is green (or red) within 3 minutes of the push.
-# Three jobs run side by side. Their names are the required checks on main: app, engine, identity.
+# Goal: every check on a pull request is green (or red) within 3 minutes of the push (Omar, Dec 2 2026: "Any test
+# suite should take about 3 minutes, never longer"). Each app part fails past 3 minutes (tools/suite-clock.sh).
+# The required checks on main are app, engine and identity. `app` is the sum of three parts that run side by side
+# (tools/preflight.sh --job N/3: the selftest in 9 shares, the other checks dealt out), each building incrementally
+# from the compiled files of an earlier run.
 on:
   push:
     branches: [main]
@@ -12,14 +15,19 @@ concurrency:
 permissions:
   contents: read
 jobs:
-  app:
+  app-part:
+    name: app (part ${{ matrix.part }})
     runs-on: macos-26
-    # The build plus the selftest's off-screen checks take 6.5 to 8 minutes on GitHub's Mac runners; at 8 the job was
-    # cut off mid-check several times on Nov 12 and 13 with nothing failing.
-    timeout-minutes: 10
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]  # same count as the --job N/3 below
     steps:
+      - name: Start the clock
+        run: echo "CLOCK_T0=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
+        with: { fetch-depth: "${{ matrix.part == 1 && '0' || '1' }}" }
       - name: Use the newest Xcode on the runner
         id: xcode
         run: |
@@ -32,33 +40,73 @@ jobs:
         with:
           path: ${{ runner.temp }}/swift-module-cache
           key: swift-modules-${{ steps.xcode.outputs.key }}
+      - name: Forge's compiled files from an earlier run (only changed files compile again)
+        id: built
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/forge-build-cache
+          key: forge-build-${{ steps.xcode.outputs.key }}-${{ github.sha }}
+          restore-keys: forge-build-${{ steps.xcode.outputs.key }}-
       - name: Formatting
+        if: matrix.part == 1
         run: xcrun swift-format lint -r -s -p Sources
       - name: Forge Desktop's own rules
+        if: ${{ !cancelled() && matrix.part == 1 }}
         run: python3 tools/lint/forge-lint.py
       - name: The debt list only shrinks
+        if: ${{ !cancelled() && matrix.part == 1 }}
         run: tools/lint/check-baseline.sh ${{ github.event.pull_request.base.sha || 'HEAD~1' }}
       - uses: pnpm/action-setup@v4
+        if: ${{ !cancelled() }}
         with:
           package_json_file: engine/package.json
       - uses: actions/setup-node@v4
+        if: ${{ !cancelled() }}
         with:
           node-version: 22
           cache: pnpm
           cache-dependency-path: engine/pnpm-lock.yaml
       - name: The pinned Node and the engine's packages from the last run
+        if: ${{ !cancelled() }}
         uses: actions/cache@v4
         with:
           path: build/cache
           key: engine-bundle-${{ hashFiles('engine/node-version.txt', 'engine/pnpm-lock.yaml', 'engine/package.json') }}
       - name: The engine on macOS (process table)
+        if: ${{ !cancelled() && matrix.part == 1 }}
         working-directory: engine
         run: pnpm install --frozen-lockfile && pnpm exec vitest run test/unit/process
-      - name: Build, bundle the engine, selftest, window, engine check, guards proven
+      - name: Build, bundle the engine, then this part's selftest shares and checks
+        if: ${{ !cancelled() }}
         env:
           FORGE_FAST_BUILD: '1'
+          FORGE_BUILD_CACHE: ${{ runner.temp }}/forge-build-cache
           FORGE_MODULE_CACHE: ${{ runner.temp }}/swift-module-cache
-        run: tools/preflight.sh --ci
+        run: tools/preflight.sh --ci --job ${{ matrix.part }}/3
+      - name: Keep the compiled files for the next run
+        if: always() && matrix.part == 1
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/forge-build-cache
+          key: forge-build-${{ steps.xcode.outputs.key }}-${{ github.sha }}
+      - name: The part ran in 3 minutes or less (a slow suite is a bug, Omar Dec 2 2026)
+        if: ${{ !cancelled() }}
+        env: { CLOCK_COLD: "${{ steps.built.outputs.cache-matched-key == '' }}" }
+        run: tools/suite-clock.sh end 180 "app part ${{ matrix.part }}"
+
+  # The required check named `app`: green only when every part is.
+  app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    needs: app-part
+    if: always()
+    steps:
+      - name: Every app part passed
+        env: { RESULT: "${{ needs.app-part.result }}" }
+        run: |
+          echo "app parts: $RESULT"
+          [ "$RESULT" = success ]
 
   engine:
     runs-on: ubuntu-latest

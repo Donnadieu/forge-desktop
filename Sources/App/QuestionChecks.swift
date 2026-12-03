@@ -158,7 +158,9 @@ extension Checks {
         guard let host = window.contentView, let tv = editableTextView(in: host) else { return false }
         window.makeFirstResponder(tv)
         settle()
-        for ch in text { key(window, String(ch), code: ch == " " ? 49 : 0) }
+        // 0.6 s after every letter made this group the slowest of the selftest (37 s, 26 of them waiting).
+        for ch in text { key(window, String(ch), code: ch == " " ? 49 : 0, pause: 0.05) }
+        settle()
         key(window, "\r", code: 36)
         return true
     }

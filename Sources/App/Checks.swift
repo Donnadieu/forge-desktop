@@ -338,12 +338,20 @@ enum WindowCheck {
             (note.object as? NSWindow)?.alphaValue = 0
         }
         let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "window check")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+        // Looks every quarter second for up to 8 s and answers as soon as the window is there: a fixed 1.5 s failed
+        // on a busy Mac with the gate's unoptimized build, which opens its window later ("fail []", Dec 2 2026).
+        let deadline = Date().addingTimeInterval(8)
+        func look() {
             let titles = NSApp.windows.map(\.title).filter { !$0.isEmpty }
+            guard titles.contains(AppInfo.name) || Date() >= deadline else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { look() }
+                return
+            }
             let line = titles.contains(AppInfo.name) ? "ok \(titles)" : "fail \(titles)"
             try? line.write(toFile: out, atomically: true, encoding: .utf8)
             ProcessInfo.processInfo.endActivity(activity)
             AppDelegate.quitSoon()
         }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { look() }
     }
 }

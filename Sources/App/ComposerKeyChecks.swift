@@ -17,7 +17,9 @@ extension Checks {
         return nil
     }
 
-    static func key(_ window: NSWindow, _ chars: String, code: UInt16, flags: NSEvent.ModifierFlags = []) {
+    /// One key, pressed and let go. `pause`: how long the run loop turns afterwards (the full settle by default). A
+    /// word typed letter by letter only needs the letters delivered in order, then one settle before Enter.
+    static func key(_ window: NSWindow, _ chars: String, code: UInt16, flags: NSEvent.ModifierFlags = [], pause: Double? = nil) {
         for type in [NSEvent.EventType.keyDown, .keyUp] {
             guard
                 let e = NSEvent.keyEvent(
@@ -29,7 +31,7 @@ extension Checks {
             if type == .keyDown, flags.contains(.command), window.performKeyEquivalent(with: e) { continue }
             NSApp.sendEvent(e)
         }
-        settle()
+        if let pause { RunLoop.main.run(until: Date().addingTimeInterval(pause)) } else { settle() }
     }
 
     static func composerKeyChecks(_ check: (String, Bool) -> Void) {

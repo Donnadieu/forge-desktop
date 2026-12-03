@@ -1,5 +1,7 @@
 # Forge Desktop: everything an agent or a person runs. `make check` must pass before every commit lands.
 .PHONY: build format format-check lint engine engine-fix identity preflight check hooks
+# When this make started: `make check` prints its own time and fails past 3 minutes.
+CHECK_T0 := $(shell date +%s)
 
 build:         ## build build/app.noindex/Forge.app
 	./build.sh
@@ -22,6 +24,8 @@ identity:      ## the next commit and every unmerged commit use the identity in 
 preflight:     ## build + bundle + selftest + window + every lint rule proven to block
 	tools/preflight.sh
 check: identity format-check lint engine preflight   ## the whole gate
+	@t=$$(( $$(date +%s) - $(CHECK_T0) )); echo "make check: $$t s (limit 180 s; Omar, Dec 2 2026: a suite takes about 3 minutes, never longer)"; \
+	  [ $$t -le 180 ] || { echo "✗ make check ran past 3 minutes. A slow gate is a bug: preflight prints its slowest groups; fix the slowest."; exit 1; }
 hooks:         ## once per clone: hooks on, and .env's identity into this clone's LOCAL git config
 	@test -f .env || { echo "FIX: cp .env.example .env and fill it in first."; exit 1; }
 	git config core.hooksPath .githooks

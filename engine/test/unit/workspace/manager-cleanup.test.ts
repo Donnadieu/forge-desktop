@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -232,5 +240,43 @@ describe("cleanupCompletedWorkspaceImpl", () => {
 
     expect(result.removed).toBe(true);
     expect(existsSync(ws)).toBe(false);
+  });
+
+  it("keeps the event loop free while it deletes a big workspace", async () => {
+    // A real card's workspace holds ~150k files; a blocking delete froze the
+    // engine for 20-50 s, so the app's requests timed out ("Forge's engine
+    // didn't answer"). Other work must run while the files go: some tick has
+    // to see the tree half deleted.
+    const ws = join(root, "FRG-9011");
+    seedWorkspace(ws);
+    const modules = join(ws, "node_modules");
+    for (let i = 0; i < 300; i++) {
+      const pkg = join(modules, `pkg-${i}`);
+      mkdirSync(pkg, { recursive: true });
+      writeFileSync(join(pkg, "index.js"), "module.exports = {}");
+    }
+
+    let sawHalfDeleted = false;
+    let done = false;
+    const tick = (): void => {
+      if (done) return;
+      if (existsSync(modules)) {
+        try {
+          const left = readdirSync(modules).length;
+          if (left > 0 && left < 300) sawHalfDeleted = true;
+        } catch {
+          // Gone between the two calls: fine.
+        }
+      }
+      setImmediate(tick);
+    };
+    setImmediate(tick);
+
+    const result = await cleanupCompletedWorkspaceImpl(ws, passthroughHooks());
+    done = true;
+
+    expect(result.removed).toBe(true);
+    expect(existsSync(ws)).toBe(false);
+    expect(sawHalfDeleted).toBe(true);
   });
 });

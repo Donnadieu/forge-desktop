@@ -35,7 +35,7 @@ export function snapshotWorkspacePathsForCleanup(
 
 /**
  * Delegate to `WorkspaceManager.cleanupCompletedWorkspace` for each path.
- * Sequential (not parallel) to bound rmSync CPU on inode-heavy `node_modules`
+ * Sequential (not parallel) to bound delete work on inode-heavy `node_modules`
  * trees; errors are logged and swallowed so a cleanup failure never wedges
  * the poll loop.
  */
@@ -87,7 +87,7 @@ export interface TerminalTransitionCallbacks {
  *      worker among the targets has exited (FRG-4086): a worker still in
  *      `settling` may be running its `after_run` hook in that workspace.
  *
- * Fire-and-forget on the cleanup is deliberate: rmSync over a `node_modules`
+ * Fire-and-forget on the cleanup is deliberate: deleting a `node_modules`
  * tree can take seconds, and blocking the poll loop on it would delay
  * dispatch. Errors inside cleanup are swallowed by {@link runWorkspaceCleanup}.
  */

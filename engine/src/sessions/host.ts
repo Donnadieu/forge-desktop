@@ -7,7 +7,8 @@
  * New in Forge Desktop. The HTTP side is api.ts.
  */
 import { randomUUID } from "node:crypto";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { personMcpServers, shareWithTerminal, writeMcpFile } from "../workspace/person-mcp.js";
 import { CardWatcher } from "./cards.js";
@@ -554,7 +555,8 @@ export class SessionsHost {
     }
     if (existsSync(s.folder)) {
       const r = await run("git", ["worktree", "remove", "--force", s.folder], s.folder);
-      if (!r.ok) rmSync(s.folder, { recursive: true, force: true });
+      // Async: a whole checkout under a sync delete freezes the engine.
+      if (!r.ok) await rm(s.folder, { recursive: true, force: true });
     }
     const next = {
       ...(this.store.session(id) ?? s),

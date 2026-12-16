@@ -5,7 +5,8 @@
  * `WorkspaceManager.cleanupCompletedWorkspace` is a thin wrapper that binds
  * its instance-scoped `validatePath` and `runHook` into the callbacks below.
  */
-import { existsSync, lstatSync, rmSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { acquireWorkspaceLock } from "./lock.js";
 
@@ -112,8 +113,11 @@ export async function cleanupCompletedWorkspaceImpl(
       }
     }
 
+    // Async on purpose: a card's workspace can hold ~150k files, and a
+    // synchronous delete froze the whole engine (HTTP included) for 20-50 s,
+    // so the app said "Forge's engine didn't answer".
     try {
-      rmSync(workspacePath, { recursive: true, force: true });
+      await rm(workspacePath, { recursive: true, force: true });
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
       return { removed: false, reason: `rm failed: ${msg}`, errors: [...errors, msg] };

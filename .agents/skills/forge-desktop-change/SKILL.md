@@ -310,6 +310,11 @@ description: Use before any change in Forge Desktop. The loop that keeps the rep
   78 GB file in three minutes (`exec > f 2>&1` then `cat f`, copying the file into itself) and every card stopped with
   nothing on screen. `workspace/runaway-guard.ts` stops such a run and the app shows why (`disk` in the engine state).
   Anything that can stop dispatch must reach the screen the same way, never only the log.
+- Never delete a workspace or checkout with `rmSync`: a card's folder holds ~150k files and the sync delete froze
+  the whole engine, HTTP included, for 20-50 s per folder (the disk-pressure sweep and the startup sweep each removed
+  two), so every app request timed out with "Forge's engine didn't answer". Use `await rm(...)` from
+  `node:fs/promises`; "fire-and-forget" doesn't help a sync call. `manager-cleanup.test.ts` checks the loop keeps
+  turning mid-delete.
 
 ### Sessions
 - Claude Code finds a project's MCP servers by the folder's path in `~/.claude.json` (a git worktree resolves to its
